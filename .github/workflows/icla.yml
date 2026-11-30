@@ -1,3 +1,4 @@
+
 # Dynatrace Individual CLA check, reusable across repositories and GitHub orgs.
 # Called from .github/workflows/cla.yml in each participating repository.
 #
@@ -13,8 +14,8 @@ name: Individual CLA
 on:
   workflow_call:
     inputs:
-      app-id:
-        description: App ID of the Dynatrace CLA GitHub App
+      client-id:
+        description: Client ID of the Dynatrace CLA GitHub App
         required: true
         type: string
     secrets:
@@ -42,7 +43,7 @@ jobs:
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
-          app-id: ${{ inputs.app-id }}
+          client-id: ${{ inputs.client-id }}
           private-key: ${{ secrets.app-private-key }}
           owner: Dynatrace
           repositories: cla-signatures
