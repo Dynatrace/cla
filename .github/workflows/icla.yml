@@ -1,0 +1,94 @@
+# Dynatrace Individual CLA check, reusable across repositories and GitHub orgs.
+# Called from .github/workflows/cla.yml in each participating repository.
+#
+# - Members of the Dynatrace org are exempt. Every commit author is checked, not just the PR author.
+# - Everyone else signs the ICLA once, by PR comment. One signature covers all orgs.
+# - Signatures are stored in the private repo Dynatrace/cla-signatures.
+#
+# SECURITY: callers run this on pull_request_target with write permissions.
+# Never add a step that checks out, builds, or runs code from the pull request.
+
+name: Individual CLA
+
+on:
+  workflow_call:
+    inputs:
+      app-id:
+        description: App ID of the Dynatrace CLA GitHub App
+        required: true
+        type: string
+    secrets:
+      app-private-key:
+        description: Private key of the Dynatrace CLA GitHub App
+        required: true
+
+jobs:
+  cla:
+    name: Individual CLA
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write        # re-run the PR check after someone signs
+      contents: read
+      pull-requests: write  # post signing instructions on the PR
+      statuses: write
+    # PR events, or PR comments that sign or ask for a recheck.
+    if: >-
+      github.event_name == 'pull_request_target' ||
+      (github.event.issue.pull_request &&
+        (github.event.comment.body == 'recheck' ||
+         contains(github.event.comment.body, 'I have read the Dynatrace Individual CLA and I hereby sign it')))
+    steps:
+      - name: Get token for the Dynatrace CLA App
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ inputs.app-id }}
+          private-key: ${{ secrets.app-private-key }}
+          owner: Dynatrace
+          repositories: cla-signatures
+
+      - name: Find Dynatrace employees among commit authors
+        id: employees
+        env:
+          REPO_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || github.event.issue.number }}
+        run: |
+          set -euo pipefail
+          logins=$(GH_TOKEN="$REPO_TOKEN" gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits" \
+            --jq '.[] | .author.login // empty' | sort -u)
+          employees=""
+          for login in $logins; do
+            if GH_TOKEN="$APP_TOKEN" gh api "orgs/Dynatrace/members/$login" --silent 2>/dev/null; then
+              employees="${employees:+$employees,}$login"
+            fi
+          done
+          echo "Exempt Dynatrace org members: ${employees:-none}"
+          echo "list=$employees" >> "$GITHUB_OUTPUT"
+
+      - name: Check and record ICLA signatures
+        uses: Dynatrace/cla-action@c0c9c05e74170ed4bc11a35a866030d75c7a3c28 # fork of contributor-assistant/github-action, node24
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PERSONAL_ACCESS_TOKEN: ${{ steps.app-token.outputs.token }} # App token, writes to cla-signatures
+        with:
+          remote-organization-name: Dynatrace
+          remote-repository-name: cla-signatures
+          branch: main
+          # TESTING: change to icla/v1/signatures.json at go-live (guide, Step 11)
+          path-to-signatures: icla/test/signatures.json
+          path-to-document: https://github.com/Dynatrace/cla/blob/9f876061892f08ed14aed193b18ec1cf91062803/icla/ICLA-v1.md
+          allowlist: dependabot[bot],renovate[bot],github-actions[bot]${{ steps.employees.outputs.list && format(',{0}', steps.employees.outputs.list) || '' }}
+          custom-pr-sign-comment: I have read the Dynatrace Individual CLA and I hereby sign it
+          custom-notsigned-prcomment: >-
+            Thank you for your contribution! Before we can merge it, please read the
+            [Dynatrace Individual Contributor License Agreement](https://github.com/Dynatrace/cla/blob/9f876061892f08ed14aed193b18ec1cf91062803/icla/ICLA-v1.md)
+            and sign it by posting the comment below. You sign once, and it covers all
+            Dynatrace open source projects on GitHub. If you are contributing on behalf of
+            your employer, please don't sign. Email opensource@dynatrace.com instead,
+            because your company needs to sign a corporate CLA first.
+          custom-allsigned-prcomment: All contributors have signed the Dynatrace Individual CLA. Thank you!
+          create-file-commit-message: Create ICLA signature file
+          signed-commit-message: $contributorName signed the ICLA in $owner/$repo#$pullRequestNo
+          lock-pullrequest-aftermerge: false
